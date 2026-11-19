@@ -75,6 +75,8 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
 #liveN{font-style:normal;font-size:12.5px;color:#9be8ad;margin-left:2px}#liveN:empty{display:none}
 .label.real{background:rgba(30,60,40,.6)}.label.real .dot{color:#7ee49a;font-size:10px}
 #chLog .sys{align-self:center;background:none;color:#8a8090;font-size:12.5px;text-align:center}
+#matSnowCanvas{position:fixed;inset:0;width:100%;height:100%;z-index:5;display:none;pointer-events:none;background:#11141a}
+#matHud .skySwitch{margin-top:0;padding:10px 16px;font-size:13px;width:auto;background:rgba(25,30,41,.55)}
 #branchWrap{position:fixed;inset:0;z-index:4;pointer-events:none;display:none}
 #branchCv{position:absolute;right:0;top:0;width:min(46vw,620px);height:100vh;-webkit-mask-image:linear-gradient(to right,transparent 0,#000 26%);mask-image:linear-gradient(to right,transparent 0,#000 26%);transform-origin:100% 20%;animation:bsway 7s ease-in-out infinite alternate;filter:drop-shadow(0 0 1px rgba(0,0,0,.2))}
 @keyframes bsway{0%{transform:rotate(-.9deg)}100%{transform:rotate(1.1deg) translateX(-4px)}}
@@ -216,7 +218,8 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
 <div id="medi" class="ui"><div id="breath"></div><div class="t" id="mediBr">숨을 천천히 들이쉬고, 내쉬어요</div><div class="c" id="mediT">0:00 · 화면을 누르면 일어나요</div></div>
 <div id="sleepHud" class="ui"><div class="t" id="sleepT">오늘 하루, 정말 애쓰셨어요</div><div class="c">이불 속이 따뜻해요 · 1분 뒤 새벽에 깨워드려요</div><button class="btn ghost" id="sleepWake">☀️ 아침에 일어나기</button></div>
 <div id="branchWrap"><canvas id="branchCv"></canvas><div id="branchFx"></div></div>
-<div id="matHud" class="ui"><div class="t">오늘, 하늘 한 번 올려다보셨어요?</div><div class="c">구름이 천천히 흩어져요 · 바람 소리만 조용히</div><button class="btn ghost" id="matUp">🧺 돗자리 걷고 일어나기</button></div>
+<canvas id="matSnowCanvas" aria-hidden="true"></canvas>
+<div id="matHud" class="ui"><div class="t">오늘, 하늘 한 번 올려다보셨어요?</div><div class="c">고요한 밤하늘에 함박눈이 내려요</div><button class="btn ghost skySwitch" id="matSkySwitch">맑은 하늘 보기</button><button class="btn ghost" id="matUp">🧺 돗자리 걷고 일어나기</button></div>
 <div id="fade"></div>
 <div id="bathHud" style="display:none;position:fixed;bottom:40px;left:0;right:0;justify-content:center;z-index:30"><button id="bathExit" class="btn pink" style="width:auto;padding:12px 26px">탕에서 나오기</button></div>
 <button id="eggEat" class="btn pink" style="display:none;position:fixed;bottom:130px;left:50%;transform:translateX(-50%);z-index:30;width:auto;padding:12px 30px">🥚 먹기</button>
@@ -1426,13 +1429,41 @@ function startBranchFx(){const fx=$('#branchFx');fx.innerHTML='';const S=SEASON;
 let matBirdT=null;function matBirds(){clearTimeout(matBirdT);if(P.mode!=='mat'||!AU.ctx)return;const t=AU.ctx.currentTime,v=rand(.06,.11),hold=rand(2.5,5);AU.birds.gain.cancelScheduledValues(t);AU.birds.gain.setValueAtTime(0,t);AU.birds.gain.linearRampToValueAtTime(v,t+1.8);AU.birds.gain.setValueAtTime(v,t+1.8+hold);AU.birds.gain.linearRampToValueAtTime(0,t+4.5+hold);matBirdT=setTimeout(matBirds,rand(14000,32000))}
 
 let matPrev=null;
+// A self-contained first-snow scene, visible only while lying on the mat.
+// The flake paths move toward the viewer in layered perspective; no borrowed video/audio.
+const matSnowScene=(()=>{
+  const cv=document.getElementById('matSnowCanvas'),ctx=cv.getContext('2d');
+  let running=false,frame=0,last=0,W=0,H=0,flakes=[];
+  const random=(a,b)=>a+Math.random()*(b-a);
+  // Uneven clusters instead of perfect circles, generated locally, not taken from the reel.
+  const textures=Array.from({length:18},(_,i)=>{const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');
+    if(i>=12)x.filter='blur(2.5px)'; x.fillStyle='#fff';const count=5+(Math.random()*5|0);
+    for(let j=0;j<count;j++){let a=random(0,6.28),d=random(0,11),r=random(4,10);x.beginPath();x.ellipse(32+Math.cos(a)*d,32+Math.sin(a)*d,r,r*random(.45,1.15),a,0,7);x.fill()}
+    return c});
+  function size(){const dpr=Math.min(window.devicePixelRatio||1,1.5);W=innerWidth;H=innerHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
+  function flake(initial){const q=Math.random(),near=q>.993,mid=q>.77&&!near;return {x:random(-.08,1.08),y:initial?random(-.06,1.06):random(-.12,-.01),r:near?random(7,15):mid?random(1.5,3.9):random(.55,1.15),v:near?random(.20,.31):mid?random(.08,.17):random(.024,.078),phase:random(0,6.28),spin:random(-.35,.35),a:near?random(.65,.95):random(.32,.95),tex:near?12+(Math.random()*6|0):(Math.random()*12|0),near}}
+  function paint(now){if(!running)return;const dt=Math.min((now-last)/1000||0,.05);last=now;
+    ctx.globalAlpha=1;ctx.fillStyle='#101116';ctx.fillRect(0,0,W,H);
+    const glow=ctx.createRadialGradient(W*1.03,H*1.02,0,W*1.03,H*1.02,H*.56);glow.addColorStop(0,'rgba(188,191,192,.24)');glow.addColorStop(1,'rgba(50,54,60,0)');ctx.fillStyle=glow;ctx.fillRect(0,0,W,H);
+    for(const f of flakes){f.y+=f.v*dt;f.x+=Math.sin(now*.0008+f.phase)*dt*.005+(f.x-.5)*f.v*dt*.11;f.phase+=f.spin*dt;if(f.y>1.12||f.x<-.15||f.x>1.15)Object.assign(f,flake(false));
+      const x=f.x*W,y=f.y*H,r=f.r;ctx.globalAlpha=f.a;
+      if(r<1.1){ctx.fillStyle='#eef0ed';ctx.fillRect(x,y,Math.max(.75,r),Math.max(1,r*1.4))}
+      else{ctx.save();ctx.translate(x,y);ctx.rotate(f.phase);const stretch=f.near?1.35:1.1;ctx.drawImage(textures[f.tex],-r*stretch,-r,r*2*stretch,r*2);ctx.restore()}}
+    ctx.globalAlpha=1;frame=requestAnimationFrame(paint)}
+  function start(){size();flakes=Array.from({length:Math.min(8500,Math.max(6500,Math.round(W*H/48)))},()=>flake(true));running=true;last=performance.now();frame=requestAnimationFrame(paint)}
+  function stop(){running=false;cancelAnimationFrame(frame);frame=0;ctx.clearRect(0,0,W,H);flakes=[]}
+  function show(on){cv.style.display=on?'block':'none';document.getElementById('branchWrap').style.display=on?'none':'block';document.querySelector('#matHud .c').textContent=on?'고요한 밤하늘에 함박눈이 내려요':'구름이 천천히 흩어져요 · 바람 소리만 조용히';document.getElementById('matSkySwitch').textContent=on?'맑은 하늘 보기':'눈 내리는 하늘 보기';if(on){if(!running)start()}else stop()}
+  window.addEventListener('resize',()=>{if(running)size()});return {show,stop};
+})();
+document.getElementById('matSkySwitch').addEventListener('click',()=>matSnowScene.show(document.getElementById('matSnowCanvas').style.display!=='block'));
+
 const matSky=new THREE.Mesh(new THREE.SphereGeometry(1100,48,24),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,uniforms:{uT:{value:0}},vertexShader:'varying vec3 vp;void main(){vp=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:"uniform float uT;varying vec3 vp;\nfloat hh(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}\nfloat nz(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(hh(i),hh(i+vec3(1.,0.,0.)),f.x),mix(hh(i+vec3(0.,1.,0.)),hh(i+vec3(1.,1.,0.)),f.x),f.y),mix(mix(hh(i+vec3(0.,0.,1.)),hh(i+vec3(1.,0.,1.)),f.x),mix(hh(i+vec3(0.,1.,1.)),hh(i+vec3(1.,1.,1.)),f.x),f.y),f.z);}\nfloat fbm(vec3 p){float s=0.,a=.5;for(int i=0;i<6;i++){s+=a*nz(p);p=p*2.03+vec3(1.7,9.2,3.1);a*=.5;}return s;}\nvoid main(){vec3 d=normalize(vp);float h=max(d.y,0.);\n  vec3 zen=vec3(.07,.29,.80),mid=vec3(.24,.52,.92),hor=vec3(.66,.82,.96);\n  vec3 col=mix(hor,mid,smoothstep(0.,.35,h));col=mix(col,zen,smoothstep(.3,1.,h));\n  vec3 sunD=normalize(vec3(.42,.72,-.55));float sd=max(dot(d,sunD),0.);col+=vec3(1.,.96,.88)*(pow(sd,900.)*2.+pow(sd,40.)*.10+pow(sd,6.)*.05);\n  if(d.y>.015){vec2 uv=d.xz/(d.y+.12)*1.15;vec3 p=vec3(uv+vec2(uT*.0045,uT*.0016),uT*.0035);\n    float n=fbm(p*1.25);float cov=.60+.035*sin(uT*.013);float c=smoothstep(cov,cov+.20,n);\n    float n2=fbm(p*1.25+vec3(-.05,0.,.05));float lit=clamp(.55+(n-n2)*5.,0.,1.);\n    vec3 shadow=vec3(.72,.76,.84),light=vec3(1.,.995,.98);vec3 cc=mix(shadow,light,lit);cc+=vec3(1.,.95,.85)*pow(sd,8.)*.25*c;\n    float fade=smoothstep(.015,.22,d.y);col=mix(col,cc,c*fade*.96);}\n  gl_FragColor=vec4(col,1.);\n#include <colorspace_fragment>\n}"}));matSky.visible=false;matSky.renderOrder=-2;scene.add(matSky);
 $('#aMat').onclick=()=>{if(P.mode==='mat'){endMat();return}if(P.mode!=='walk')return;if(heightAt(P.x,P.z)>.2||['달빛전','요사채','공양간','차담실','싱잉볼룸'].includes(curArea)){status('돗자리는 마당이나 바깥에서 펼 수 있어요 🧺',3200);return}
   if(typeof stopAuto==='function')stopAuto();matPrev={time:timeKey,weather};P.mode='mat';P.yaw=0;matMesh.position.set(P.x,.02,P.z-.45);matMesh.visible=true;
-  $('#fade').style.opacity=1;setTimeout(()=>{if(weather!=='clear')setWeather('clear');if(timeKey!=='day')setTime('day');player.userData.lie=1;P.y=.33;player.visible=false;npcs.forEach(s=>s.n.visible=false);remotes.forEach(r=>r.n.visible=false);cat.visible=dog.visible=monk.visible=false;clouds.slice(0,7).forEach((c,i)=>{c.position.set(P.x+rand(-45,45),rand(80,100),P.z-15+rand(-45,30))});sky.visible=false;matSky.visible=true;document.body.classList.add('matmode');$('#bar').style.display='none';$('#ctx').classList.remove('on');$('#matHud').style.display='flex';$('#branchWrap').style.display='block';drawBranches();startBranchFx();setTimeout(matBirds,rand(5000,9000));
+  $('#fade').style.opacity=1;setTimeout(()=>{if(weather!=='clear')setWeather('clear');if(timeKey!=='day')setTime('day');player.userData.lie=1;P.y=.33;player.visible=false;npcs.forEach(s=>s.n.visible=false);remotes.forEach(r=>r.n.visible=false);cat.visible=dog.visible=monk.visible=false;clouds.slice(0,7).forEach((c,i)=>{c.position.set(P.x+rand(-45,45),rand(80,100),P.z-15+rand(-45,30))});sky.visible=false;matSky.visible=true;document.body.classList.add('matmode');$('#bar').style.display='none';$('#ctx').classList.remove('on');$('#matHud').style.display='flex';$('#branchWrap').style.display='block';drawBranches();startBranchFx();matSnowScene.show(true);setTimeout(matBirds,rand(5000,9000));
     if(AU.ctx){const t=AU.ctx.currentTime;AU.chantG.gain.setTargetAtTime(0,t,1.5);AU.bellBus.gain.setTargetAtTime(0,t,1.5);AU.birds.gain.cancelScheduledValues(t);AU.birds.gain.setTargetAtTime(0,t,1);AU.crk.gain.setTargetAtTime(0,t,1);AU.wind.gain.setTargetAtTime(.32,t,2)}
     $('#fade').style.opacity=0;status('돗자리를 펴고 누웠어요 ☁️',3000)},600)};
-function endMat(){if(P.mode!=='mat')return;$('#fade').style.opacity=1;setTimeout(()=>{player.userData.lie=0;player.visible=true;npcs.forEach(s=>s.n.visible=true);remotes.forEach(r=>r.n.visible=true);cat.visible=dog.visible=monk.visible=true;matMesh.visible=false;matSky.visible=false;document.body.classList.remove('matmode');P.mode='walk';P.z+=.6;P.y=heightAt(P.x,P.z);$('#matHud').style.display='none';$('#branchWrap').style.display='none';clearTimeout(matBirdT);$('#bar').style.display='flex';
+function endMat(){if(P.mode!=='mat')return;matSnowScene.stop();document.getElementById('matSnowCanvas').style.display='none';$('#fade').style.opacity=1;setTimeout(()=>{player.userData.lie=0;player.visible=true;npcs.forEach(s=>s.n.visible=true);remotes.forEach(r=>r.n.visible=true);cat.visible=dog.visible=monk.visible=true;matMesh.visible=false;matSky.visible=false;document.body.classList.remove('matmode');P.mode='walk';P.z+=.6;P.y=heightAt(P.x,P.z);$('#matHud').style.display='none';$('#branchWrap').style.display='none';clearTimeout(matBirdT);$('#bar').style.display='flex';
   if(matPrev){if(matPrev.weather!==weather)setWeather(matPrev.weather);setTime(matPrev.time)}applyVolumes();applyWeatherAudio();$('#fade').style.opacity=0},600)}
 $('#matUp').onclick=endMat;
 
