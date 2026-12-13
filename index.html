@@ -2696,6 +2696,38 @@ function enterBath(){
     bathSetUI('#bathHud','flex');if(fade)fade.style.opacity='0';status('따뜻한 물과 조용한 산바람. 천천히 쉬었다 가세요',4200);
   },420);
 }
+/* 노천탕 시야 확보: 고정 카메라와 탕 사이를 가리는 나무·풀·바위를 탕에 있는 동안만 숨김 */
+function bathHideOccluders(cp,tp){
+  const hidden=[],seg=[],box=new THREE.Box3(),ib=new THREE.Box3(),m4=new THREE.Matrix4(),zero=new THREE.Matrix4().makeScale(0,0,0);
+  for(let i=0;i<=48;i++){const k=i/48*.8;seg.push(new THREE.Vector3().lerpVectors(cp,tp,k))}
+  const near=b=>seg.some(p=>b.distanceToPoint(p)<1.3);
+  const fc=new THREE.PerspectiveCamera(camera.fov,camera.aspect||innerWidth/innerHeight,.1,200);fc.position.copy(cp);fc.up.set(0,1,0);fc.lookAt(tp);fc.updateMatrixWorld();fc.updateProjectionMatrix();
+  const fr=new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(fc.projectionMatrix,fc.matrixWorldInverse));
+  const dT=cp.distanceTo(tp);
+  const inView=(b,lim)=>fr.intersectsBox(b)&&b.distanceToPoint(cp)<lim;
+  const keep=new Set([BATH.group,player,camera]);
+  try{bathNpcs.forEach(q=>keep.add(q.n))}catch(e){}
+  try{remotes.forEach(r=>keep.add(r.n))}catch(e){}
+  scene.children.forEach(o=>{
+    if(!o.visible||keep.has(o)||o.isLight||o.isCamera)return;
+    if(o.isInstancedMesh){
+      if(o.frustumCulled===false||!o.geometry)return;
+      if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();
+      const saved=[];
+      for(let i=0;i<o.count;i++){o.getMatrixAt(i,m4);ib.copy(o.geometry.boundingBox).applyMatrix4(m4);if(ib.isEmpty())continue;const sz=ib.max.x-ib.min.x;if(sz>30)continue;if(near(ib)||inView(ib,dT+4)){saved.push([i,m4.clone()]);o.setMatrixAt(i,zero)}}
+      if(saved.length){o.instanceMatrix.needsUpdate=true;hidden.push({o,saved})}
+      return;
+    }
+    box.setFromObject(o);if(box.isEmpty())return;
+    if(box.max.x-box.min.x>30||box.max.z-box.min.z>30)return;
+    if(near(box)||inView(box,7)||((o.material===M.bark||(o.material&&o.material.alphaTest>0&&o.material.side===THREE.DoubleSide))&&inView(box,dT+4))){o.visible=false;hidden.push({o})}
+  });
+  return hidden;
+}
+function bathRestoreOccluders(){
+  const s=bathState,h=s.occl;s.occl=null;if(!h)return;
+  h.forEach(e=>{if(e.saved){e.saved.forEach(([i,m])=>e.o.setMatrixAt(i,m));e.o.instanceMatrix.needsUpdate=true}else e.o.visible=true});
+}
 function exitBath(){
   const s=bathState;if(!s.saved||s.phase==='exiting')return;s.phase='exiting';const token=++s.token,fade=bathEl('#fade');
   if(fade){fade.style.transition='opacity .65s ease';fade.style.opacity='.72'}
@@ -2707,6 +2739,7 @@ function exitBath(){
     player.userData.sit=old.sit;player.userData.lie=old.lie;player.visible=old.visible;
     player.position.set(P.x,P.y,P.z);player.rotation.set(0,P.yaw,0);bathTowel(player,false);
     bathSetUI('#bathHud','none');bathSetUI('#bar',old.barDisplay);s.phase='idle';s.saved=null;
+    bathRestoreOccluders();
     bathRestoreAudio();if(fade){fade.style.opacity='0';setTimeout(()=>{if(s.phase==='idle')fade.style.transition=old.fadeTransition},700)}
     status('몸이 따뜻해졌어요. 천천히 걸어가요',3000);
   },420);
@@ -2737,8 +2770,8 @@ function updateBath(dt,t){
     if(player.userData.chorong)player.userData.chorong.visible=false;if(player.userData.leaf)player.userData.leaf.visible=false;
     // View from behind and above the bather, out toward the mountain panorama, not faces.
     const desired=s.desiredCamera;
-    {const fx=Math.sin(BATH.yaw),fz=Math.cos(BATH.yaw);const asp=innerWidth/innerHeight;const vt=Math.tan(camera.fov*Math.PI/360);const need=4.4/(vt*Math.min(asp,1.15));const d=Math.max(14,Math.min(13,need));const pit=.75;const tx=(BATH.seat.x*2+BATH.x)/3,tz=(BATH.seat.z*2+BATH.z)/3;desired.position.set(tx+fx*d*Math.cos(pit)+Math.sin(t*.075)*.03,BATH.waterLevel+.3+d*Math.sin(pit)+Math.sin(t*.10)*.015,tz+fz*d*Math.cos(pit));desired.up.set(0,1,0);desired.lookAt(tx,BATH.waterLevel+.15,tz)}
-    const k=Math.min(1,s.elapsed/1.25),ease=k*k*(3-2*k);
+    {const fx=Math.sin(BATH.yaw),fz=Math.cos(BATH.yaw);const asp=innerWidth/innerHeight;const vt=Math.tan(camera.fov*Math.PI/360);const need=4.4/(vt*Math.min(asp,1.15));const d=Math.max(14,Math.min(13,need));const pit=.75;const tx=(BATH.seat.x*2+BATH.x)/3,tz=(BATH.seat.z*2+BATH.z)/3;desired.position.set(tx+fx*d*Math.cos(pit)+Math.sin(t*.075)*.03,BATH.waterLevel+.3+d*Math.sin(pit)+Math.sin(t*.10)*.015,tz+fz*d*Math.cos(pit));desired.up.set(0,1,0);desired.lookAt(tx,BATH.waterLevel+.15,tz);if(!s.occl){desired.updateMatrixWorld();s.occl=bathHideOccluders(desired.position.clone(),new THREE.Vector3(tx,BATH.waterLevel+.15,tz))}}
+    const ease=1; // 고정 정면 구도: 입장 시 카메라가 돌아 들어오는 연출 없음
     camera.position.lerpVectors(s.cameraFrom,desired.position,ease);camera.quaternion.slerpQuaternions(s.cameraQuat,desired.quaternion,ease);camera.up.set(0,1,0);
   }
   s.audioClock-=dt;if(s.audioClock<=0){bathQuietAudio();s.audioClock=.12}
