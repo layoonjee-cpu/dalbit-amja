@@ -2701,6 +2701,10 @@ function bathHideOccluders(cp,tp){
   const hidden=[],seg=[],box=new THREE.Box3(),ib=new THREE.Box3(),m4=new THREE.Matrix4(),zero=new THREE.Matrix4().makeScale(0,0,0);
   for(let i=0;i<=48;i++){const k=i/48*.8;seg.push(new THREE.Vector3().lerpVectors(cp,tp,k))}
   const near=b=>seg.some(p=>b.distanceToPoint(p)<1.3);
+  const fc=new THREE.PerspectiveCamera(camera.fov,camera.aspect||innerWidth/innerHeight,.1,200);fc.position.copy(cp);fc.up.set(0,1,0);fc.lookAt(tp);fc.updateMatrixWorld();fc.updateProjectionMatrix();
+  const fr=new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(fc.projectionMatrix,fc.matrixWorldInverse));
+  const dT=cp.distanceTo(tp);
+  const inView=(b,lim)=>fr.intersectsBox(b)&&b.distanceToPoint(cp)<lim;
   const keep=new Set([BATH.group,player,camera]);
   try{bathNpcs.forEach(q=>keep.add(q.n))}catch(e){}
   try{remotes.forEach(r=>keep.add(r.n))}catch(e){}
@@ -2710,13 +2714,13 @@ function bathHideOccluders(cp,tp){
       if(o.frustumCulled===false||!o.geometry)return;
       if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();
       const saved=[];
-      for(let i=0;i<o.count;i++){o.getMatrixAt(i,m4);ib.copy(o.geometry.boundingBox).applyMatrix4(m4);if(ib.isEmpty())continue;const sz=ib.max.x-ib.min.x;if(sz>30)continue;if(near(ib)){saved.push([i,m4.clone()]);o.setMatrixAt(i,zero)}}
+      for(let i=0;i<o.count;i++){o.getMatrixAt(i,m4);ib.copy(o.geometry.boundingBox).applyMatrix4(m4);if(ib.isEmpty())continue;const sz=ib.max.x-ib.min.x;if(sz>30)continue;if(near(ib)||inView(ib,dT+4)){saved.push([i,m4.clone()]);o.setMatrixAt(i,zero)}}
       if(saved.length){o.instanceMatrix.needsUpdate=true;hidden.push({o,saved})}
       return;
     }
     box.setFromObject(o);if(box.isEmpty())return;
     if(box.max.x-box.min.x>30||box.max.z-box.min.z>30)return;
-    if(near(box)){o.visible=false;hidden.push({o})}
+    if(near(box)||inView(box,7)||((o.material===M.bark||(o.material&&o.material.alphaTest>0&&o.material.side===THREE.DoubleSide))&&inView(box,dT+4))){o.visible=false;hidden.push({o})}
   });
   return hidden;
 }
